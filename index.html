@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="sv">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#2f6f4f">
+<title>Flyttlådor</title>
+<style>
+  :root {
+    --bg: #f6f4ef; --card: #fff; --ink: #222; --muted: #6b6b6b;
+    --accent: #2f6f4f; --accent-soft: #e3efe8; --danger: #b3412e; --line: #e2ded5;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg); color: var(--ink); line-height: 1.4;
+  }
+  header { background: var(--accent); color: #fff; padding: 16px; }
+  header h1 { margin: 0; font-size: 1.4rem; }
+  header p { margin: 4px 0 0; opacity: .85; font-size: .9rem; }
+  main { max-width: 720px; margin: 0 auto; padding: 16px; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+  h2 { margin: 0 0 12px; font-size: 1.1rem; }
+  input, button, textarea {
+    font: inherit; border-radius: 8px; border: 1px solid var(--line); padding: 10px 12px;
+  }
+  input:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: 0; }
+  button { background: var(--accent); color: #fff; border: none; cursor: pointer; font-weight: 600; }
+  button.secondary { background: var(--accent-soft); color: var(--accent); }
+  button.danger { background: transparent; color: var(--danger); padding: 4px 8px; font-weight: 500; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; }
+  .row > input { flex: 1; min-width: 0; }
+  #search { width: 100%; font-size: 1.15rem; padding: 14px; }
+  .answer { margin-top: 12px; }
+  .hit { padding: 10px 12px; border-radius: 8px; background: var(--accent-soft); margin-bottom: 6px; }
+  .hit strong { color: var(--accent); }
+  .big { font-size: 1.3rem; }
+  .muted { color: var(--muted); font-size: .9rem; }
+  .box { border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin-bottom: 10px; }
+  .box-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .box-num {
+    display: inline-flex; align-items: center; justify-content: center; min-width: 2.2em; height: 2.2em;
+    padding: 0 .4em; border-radius: 8px; background: var(--accent); color: #fff; font-weight: 700; margin-right: 8px;
+  }
+  .box-title { display: flex; align-items: center; font-weight: 600; }
+  .tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0; }
+  .tag { background: #f0ede6; border-radius: 999px; padding: 4px 6px 4px 12px; display: inline-flex; align-items: center; gap: 2px; }
+  .tag button { background: none; color: var(--muted); padding: 0 6px; font-weight: 400; }
+  mark { background: #ffe28a; padding: 0 2px; border-radius: 3px; }
+  details summary { cursor: pointer; font-weight: 600; }
+  textarea { width: 100%; min-height: 120px; font-family: ui-monospace, monospace; font-size: .85rem; margin-top: 8px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>📦 Flyttlådor</h1>
+  <p>Numrera lådorna, skriv vad som ligger i dem – och sök sedan efter saker.</p>
+</header>
+
+<main>
+  <section>
+    <h2>🔎 Var finns…?</h2>
+    <input id="search" type="search" placeholder="t.ex. lego" autocomplete="off" autofocus>
+    <div id="answer" class="answer"></div>
+  </section>
+
+  <section>
+    <h2>➕ Ny låda</h2>
+    <form id="newBox" class="row">
+      <input id="newNum" type="text" inputmode="numeric" placeholder="Nr" style="max-width:80px">
+      <input id="newRoom" type="text" placeholder="Rum / etikett (valfritt), t.ex. Barnrum">
+      <button type="submit">Skapa</button>
+    </form>
+  </section>
+
+  <section>
+    <h2>Mina lådor <span id="count" class="muted"></span></h2>
+    <div id="boxes"></div>
+  </section>
+
+  <section>
+    <details>
+      <summary>Säkerhetskopia (exportera / importera)</summary>
+      <p class="muted">Allt sparas bara i den här webbläsaren. Kopiera texten nedan för att spara den eller flytta den till en annan enhet.</p>
+      <div class="row">
+        <button class="secondary" id="exportBtn" type="button">Exportera</button>
+        <button class="secondary" id="importBtn" type="button">Importera</button>
+      </div>
+      <textarea id="backup" placeholder="Här visas/klistras säkerhetskopian in"></textarea>
+    </details>
+  </section>
+</main>
+
+<script>
+const KEY = 'flyttlador-v1';
+let boxes = load();
+
+function load() {
+  try { return JSON.parse(localStorage.getItem(KEY)) || []; } catch { return []; }
+}
+function save() { localStorage.setItem(KEY, JSON.stringify(boxes)); }
+
+function norm(s) {
+  return s.toLowerCase().normalize('NFD').replace(/[\u0300-\u0308\u030a]/g, '')
+    .replace(/[^\p{L}\p{N} ]/gu, ' ').replace(/\s+/g, ' ').trim();
+}
+function esc(s) {
+  return s.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+function highlight(text, q) {
+  const t = esc(text);
+  if (!q) return t;
+  const i = norm(text).indexOf(q);
+  // norm can change length (removed punctuation collapses), so only highlight when lengths line up
+  if (i < 0 || norm(text).length !== text.toLowerCase().length) return t;
+  return esc(text.slice(0, i)) + '<mark>' + esc(text.slice(i, i + q.length)) + '</mark>' + esc(text.slice(i + q.length));
+}
+// Matches substrings, and also Swedish word forms like "laddaren" ↔ "laddare"
+function matches(text, q) {
+  const t = norm(text);
+  if (t.includes(q)) return true;
+  const words = t.split(' ');
+  return q.split(' ').every(qw => words.some(w => {
+    const [s, l] = w.length < qw.length ? [w, qw] : [qw, w];
+    return s.length >= 4 && l.startsWith(s);
+  }));
+}
+function sortBoxes() {
+  boxes.sort((a, b) => (parseFloat(a.num) || 0) - (parseFloat(b.num) || 0) || a.num.localeCompare(b.num, 'sv'));
+}
+function nextNum() {
+  const nums = boxes.map(b => parseInt(b.num, 10)).filter(n => !isNaN(n));
+  return nums.length ? Math.max(...nums) + 1 : 1;
+}
+
+// ---------- Search ----------
+const searchEl = document.getElementById('search');
+const answerEl = document.getElementById('answer');
+
+function search() {
+  const raw = searchEl.value;
+  // Accept natural questions like "var finns lego?" / "var är laddaren"
+  const q = norm(raw).replace(/^(var (finns|ar|ligger|hittar jag)( mitt| min| mina| det| den)?)\s*/, '');
+  if (!q) { answerEl.innerHTML = ''; return; }
+
+  const hits = [];
+  for (const b of boxes) {
+    const items = b.items.filter(it => matches(it, q));
+    const roomHit = b.room && matches(b.room, q);
+    if (items.length || roomHit) hits.push({ b, items, roomHit });
+  }
+
+  if (!hits.length) {
+    answerEl.innerHTML = `<p class="muted">Hittade inget som matchar ”${esc(raw)}”.</p>`;
+    return;
+  }
+
+  const lead = hits.length === 1
+    ? `<p class="big">👉 <strong>Låda ${esc(hits[0].b.num)}</strong></p>`
+    : `<p class="big">👉 Finns i <strong>${hits.map(h => 'låda ' + esc(h.b.num)).join(', ')}</strong></p>`;
+
+  answerEl.innerHTML = lead + hits.map(({ b, items, roomHit }) => `
+    <div class="hit">
+      <strong>Låda ${esc(b.num)}</strong>${b.room ? ` · ${highlight(b.room, roomHit ? q : '')}` : ''}<br>
+      ${items.length ? items.map(it => highlight(it, q)).join(', ') : '<span class="muted">(matchar rummet/etiketten)</span>'}
+    </div>`).join('');
+}
+searchEl.addEventListener('input', search);
+
+// ---------- Boxes ----------
+const boxesEl = document.getElementById('boxes');
+
+function render() {
+  sortBoxes();
+  document.getElementById('count').textContent = boxes.length ? `(${boxes.length} st)` : '';
+  document.getElementById('newNum').placeholder = nextNum();
+
+  if (!boxes.length) {
+    boxesEl.innerHTML = '<p class="muted">Inga lådor än. Skapa din första ovan!</p>';
+    return;
+  }
+  boxesEl.innerHTML = boxes.map((b, idx) => `
+    <div class="box" data-idx="${idx}">
+      <div class="box-head">
+        <div class="box-title"><span class="box-num">${esc(b.num)}</span>${b.room ? esc(b.room) : '<span class="muted">Ingen etikett</span>'}</div>
+        <div>
+          <button class="danger" data-act="rename" type="button" title="Ändra">✏️</button>
+          <button class="danger" data-act="delete" type="button" title="Ta bort låda">🗑️</button>
+        </div>
+      </div>
+      <div class="tags">
+        ${b.items.map((it, i) => `<span class="tag">${esc(it)}<button data-act="rmItem" data-i="${i}" type="button" title="Ta bort">×</button></span>`).join('')
+          || '<span class="muted">Tom låda</span>'}
+      </div>
+      <form class="row" data-act="addItem">
+        <input type="text" placeholder="Lägg till saker (separera med komma)">
+        <button type="submit" class="secondary">Lägg till</button>
+      </form>
+    </div>`).join('');
+}
+
+boxesEl.addEventListener('submit', e => {
+  e.preventDefault();
+  const box = boxes[e.target.closest('.box').dataset.idx];
+  const input = e.target.querySelector('input');
+  const items = input.value.split(',').map(s => s.trim()).filter(Boolean);
+  if (!items.length) return;
+  box.items.push(...items);
+  save(); render(); search();
+  boxesEl.querySelector(`.box[data-idx="${boxes.indexOf(box)}"] input`).focus();
+});
+
+boxesEl.addEventListener('click', e => {
+  const btn = e.target.closest('button[data-act]');
+  if (!btn) return;
+  const idx = +btn.closest('.box').dataset.idx;
+  const box = boxes[idx];
+  if (btn.dataset.act === 'rmItem') {
+    box.items.splice(+btn.dataset.i, 1);
+  } else if (btn.dataset.act === 'delete') {
+    if (!confirm(`Ta bort låda ${box.num} och allt innehåll?`)) return;
+    boxes.splice(idx, 1);
+  } else if (btn.dataset.act === 'rename') {
+    const num = prompt('Lådans nummer:', box.num);
+    if (num === null || !num.trim()) return;
+    if (num.trim() !== box.num && boxes.some(b => b.num === num.trim())) { alert(`Låda ${num.trim()} finns redan.`); return; }
+    const room = prompt('Rum / etikett:', box.room || '');
+    box.num = num.trim();
+    if (room !== null) box.room = room.trim();
+  }
+  save(); render(); search();
+});
+
+document.getElementById('newBox').addEventListener('submit', e => {
+  e.preventDefault();
+  const numEl = document.getElementById('newNum'), roomEl = document.getElementById('newRoom');
+  const num = numEl.value.trim() || String(nextNum());
+  if (boxes.some(b => b.num === num)) { alert(`Låda ${num} finns redan.`); return; }
+  boxes.push({ num, room: roomEl.value.trim(), items: [] });
+  numEl.value = ''; roomEl.value = '';
+  save(); render();
+  const el = [...boxesEl.querySelectorAll('.box')].find(d => boxes[d.dataset.idx].num === num);
+  el?.querySelector('input').focus();
+});
+
+// ---------- Backup ----------
+const backupEl = document.getElementById('backup');
+document.getElementById('exportBtn').onclick = () => {
+  backupEl.value = JSON.stringify(boxes, null, 2);
+  backupEl.select();
+};
+document.getElementById('importBtn').onclick = () => {
+  try {
+    const data = JSON.parse(backupEl.value);
+    if (!Array.isArray(data) || !data.every(b => b && b.num != null && Array.isArray(b.items))) throw 0;
+    if (!confirm('Ersätta alla nuvarande lådor med säkerhetskopian?')) return;
+    boxes = data.map(b => ({ num: String(b.num), room: b.room || '', items: b.items.map(String) }));
+    save(); render(); search();
+  } catch { alert('Kunde inte läsa säkerhetskopian.'); }
+};
+
+render();
+</script>
+</body>
+</html>
